@@ -1,76 +1,158 @@
-# Multi-Format Telegram Content Agent with Persistent Memory
+# 🤖 Multi-Format Telegram Content Agent with Persistent Memory
 
-A production-grade AI-powered Content Agent operating via Telegram. The agent ingests multi-format content (plain text, web links, and PDF documents), processes content using LLMs (Ollama / Cloud LLM APIs), applies persistent user style guides, and idempotently logs structured content drafts into Google Sheets.
+An advanced, production-minded content team bot that operates via Telegram. The agent ingests plain text, web articles (URLs), and PDF reports, extracts and structures the content, processes it using Large Language Models (Ollama, Groq, or Gemini), and logs formatted, platform-specific social media drafts (optimized for X and LinkedIn) to a Google Sheet.
 
-## Architecture Overview
+The service is fully containerized, resilient to free-tier infrastructure cold starts, features persistent write protection (idempotency), and maintains user-specific writing style preferences.
 
+---
+
+## 🎨 Tech Stack
+
+The application is built using a lightweight, efficient, and decoupled Python stack:
+*   **Core Logic:** Python 3.10 (Slim)
+*   **Telegram Bot Driver:** `python-telegram-bot` (v20+ Async)
+*   **Web Scraping & Parsing:** `trafilatura` (DOM boilerplates remover)
+*   **Document Parsing:** `microsoft/markitdown` (PDF layout-to-markdown converter)
+*   **Database Memory:** SQLite (native Python engine)
+*   **Sheet Storage:** `gspread` (Google Sheets v4 API client)
+*   **AI Inference:** Ollama (Llama 3.1 / Mistral), Groq (Developer Cloud), or Google Gemini (Cloud API)
+
+---
+
+## 📁 Project Structure & Code Organization
+
+```text
+telegram-content-agent/
+├── .env.example          # Environment variables template
+├── .gitignore            # Git exclusion definitions
+├── Dockerfile            # Container definition (python:3.10-slim)
+├── README.md             # Project overview and deployment guide (This file)
+├── architecture.md       # Detailed system design and design choices
+├── projectdocumentation.md# Technical details, workflow charts, and API integrations
+├── app.py                # Main application ingestion layer & health check server
+├── db.py                 # SQLite database memory and duplicate logic
+├── llm_client.py         # LLM client orchestrator with corrective retries
+├── requirements.txt      # Python runtime dependencies manifest
+└── test_agent.py         # End-to-end local validation and unit tests
 ```
-User Telegram Message (Text / URL / PDF)
-       │
-       ▼
-Telegram Ingestion Layer (Long Polling)
-       │
-       ├─► Text Extractor (SHA-256 Hash Identifier)
-       ├─► URL Extractor (trafilatura DOM Parsing)
-       └─► PDF Extractor (microsoft/markitdown Markdown Parsing)
-       │
-       ▼
-Persistent Style Memory (SQLite `user_styles`)
-       │
-       ▼
-LLM Orchestrator (Ollama / Groq / Gemini with JSON Schema Retries)
-       │
-       ▼
-Idempotent Google Sheets Logger (gspread - 8 Standard Columns)
+
+---
+
+## 🔄 Workflow & Execution Flows
+
+### 1. Ingestion Routing & Processing
+This diagram details how the incoming Telegram message is parsed, processed, checked for duplicates, and logged:
+
+```mermaid
+graph TD
+    User([Telegram User]) -->|Sends Message| Bot[Telegram Bot Engine]
+    Bot -->|Extract House Style| DB[(SQLite DB)]
+    Bot --> Routing{Content Router}
+    
+    Routing -->|URL link| Scrap[Scraper: Trafilatura]
+    Routing -->|PDF file| Mark[Converter: MarkItDown]
+    Routing -->|Raw Text| Pass[Direct Pass-Through]
+    
+    Scrap --> IdentURL[SourceIdentifier = URL]
+    Mark --> IdentHash[SourceIdentifier = SHA-256 Hash]
+    Pass --> IdentHash
+    
+    IdentURL --> Check{Uniqueness Check}
+    IdentHash --> Check
+    
+    Check -->|Duplicate Found| Block[Ignore / Warn User]
+    Check -->|New Content or Style Change| LLM[LLM Orchestrator]
+    
+    LLM -->|Dynamic Prompt + Style| Generator[LLM Client]
+    Generator -->|Generate Content| API{LLM API}
+    API -->|Local| Ollama[Ollama Local]
+    API -->|Cloud| Groq[Groq API]
+    API -->|Cloud| Gemini[Gemini API]
+    
+    Ollama --> Parse{JSON Parser & Validator}
+    Groq --> Parse
+    Gemini --> Parse
+    
+    Parse -->|Validation Error| Retry[Corrective Feedback Retry]
+    Retry --> Generator
+    
+    Parse -->|Valid Structured JSON| Sheet[Google Sheets Writer]
+    Sheet -->|Idempotent Write| GSheets[(Google Sheet Spreadsheet)]
+    Sheet -->|Success Alert| User
 ```
 
-## Why Long Polling over Webhooks?
-In free-tier deployment environments (e.g. Render, Fly.io), web servers spin down or sleep after periods of inactivity. Webhooks push HTTP POST requests from Telegram; if sent while a server is cold-starting, the request times out and the message is lost. Long polling initiates outgoing connections from the application, ensuring resilient message retrieval even after cold starts.
+### 2. Webhook vs. Long Polling Resilience
+A comparison of the network paths explaining why long polling was selected for resilience:
 
-## Core Features & Commands
+```mermaid
+grid
+    %% Webhook Sequence
+    subgraph Webhook Pattern (Fragile on Free Tier)
+        Telegram1[Telegram Server] -->|POST Request| Container1[Cold Container]
+        Container1 -->|Starts Booting...| Container1
+        Telegram1 -->|Timeout after 5s| Drop[Dropped/Lost Message]
+    end
+    
+    %% Long Polling Sequence
+    subgraph Long Polling Pattern (Resilient)
+        Container2[Polling Container] -->|GET updates| Telegram2[Telegram Server]
+        Telegram2 -->> Container2: Return Queued Messages
+        Container2 -->|Process immediately| Process[Successful Processing]
+    end
+```
 
-1. `/start` - Initial welcome message and instructions.
-2. `/setstyle <style description>` - Sets custom persistent style guide (e.g., `/setstyle Be witty, technical, and use bullet points`). Stored per user in SQLite.
-3. **Plain Text Ingestion** - Processes raw text and generates platform-optimized X and LinkedIn drafts.
-4. **URL Article Extraction** - Parses article body using `trafilatura`, removing boilerplate HTML.
-5. **PDF Markdown Extraction** - Uses `microsoft/markitdown` to preserve document layout in Markdown.
-6. **Idempotent Writes** - Prevents duplicate row additions in Google Sheets based on content identifier and user style.
+---
 
-## Google Sheet Schema
+## 🚀 Setup & Local Installation
 
-| Column Name | Description |
-|---|---|
-| `SourceIdentifier` | Unique URL or SHA-256 content hash |
-| `SubmissionTimestamp` | ISO 8601 UTC Timestamp |
-| `ContentType` | Content type (`text`, `url`, or `pdf`) |
-| `LLMTitle` | LLM-generated title |
-| `Rationale` | Editorial rationale |
-| `Category` | Category tag (e.g. AI, Tech) |
-| `X_Variant` | Short-form post for X (<= 280 chars) |
-| `LinkedIn_Variant` | Professional longer-form post for LinkedIn |
+### 1. Register a Telegram Bot
+1. Chat with [@BotFather](https://t.me/BotFather) on Telegram.
+2. Run `/newbot` and follow instructions to acquire your **TELEGRAM_BOT_TOKEN**.
 
-## Quickstart & Docker Deployment
+### 2. Configure Google Sheets API
+1. Navigate to the [Google Cloud Console](https://console.cloud.google.com/).
+2. Create a project and enable both the **Google Sheets API** and **Google Drive API**.
+3. Create a **Service Account** under Credentials, and download a new **JSON Private Key** (name it `credentials.json`).
+4. Share your target Google Sheet with the `client_email` listed in `credentials.json` as an **Editor**.
+5. Copy your spreadsheet URL's sheet ID (the segment between `/d/` and `/edit`).
 
-### 1. Environment Setup
-Copy `.env.example` to `.env` and fill in credentials:
+### 3. Setup Configurations
+Copy the environment variables template and customize it:
 ```bash
 cp .env.example .env
 ```
+Open `.env` and fill in:
+*   `TELEGRAM_BOT_TOKEN`
+*   `GOOGLE_SHEET_ID` or `GOOGLE_SHEET_NAME`
+*   Provide your service account credentials (either place `credentials.json` in the root folder, or set the environment variables `GOOGLE_SHEETS_CREDENTIALS_JSON` / `GOOGLE_SHEETS_CREDENTIALS_B64`).
+*   Select your `LLM_PROVIDER` (`ollama`, `groq`, or `gemini`) and supply their respective endpoints/keys.
 
-Set `TELEGRAM_BOT_TOKEN`, `GOOGLE_SHEETS_CREDENTIALS_B64` or `GOOGLE_SHEETS_CREDENTIALS_JSON`, and target `GOOGLE_SHEET_ID`.
+---
 
-### 2. Run with Docker Compose
-Build and run the containerized agent:
+## 🐳 Running with Docker
+
+This application is fully containerized. Start the container in the background:
+
 ```bash
 docker-compose up --build -d
 ```
 
-Check health status:
+### Automatic Health Checking
+The container includes a daemon thread listening on port `8080` (or `PORT`). Docker performs automated health queries using Python's internal HTTP client:
 ```bash
+# Verify container health
 docker-compose ps
 ```
+The status column will display `(healthy)` when running correctly.
 
-Verify logs:
-```bash
-docker-compose logs -f app
-```
+---
+
+## 🕹️ Bot Usage
+
+*   **Initialize:** Send `/start` to the bot. It will respond with a welcome message explaining usage.
+*   **Define House Style:** Message `/setstyle Witty, informal, use emojis.` or `/setstyle Write in the style of a pirate.`
+*   **Ingest Text:** Type and send raw text (e.g. *"Artificial intelligence is transforming coding workflow."*)
+*   **Ingest URLs:** Send a web link. The bot fetches the article body, filters out boilerplate advertisements, and summarizes the text.
+*   **Ingest PDFs:** Upload a PDF document. The bot downloads the file, converts it to clean markdown, and processes the text.
+*   **Google Sheet Output:** Written to the first worksheet tab `Content` with headers:
+    `SourceIdentifier | SubmissionTimestamp | ContentType | LLMTitle | Rationale | Category | X_Variant | LinkedIn_Variant`

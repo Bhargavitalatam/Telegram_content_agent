@@ -1,24 +1,28 @@
-FROM python:3.11-slim
+FROM python:3.10-slim
+
+# Prevent Python from writing pyc files and buffering stdout/stderr
+ENV PYTHONDONTWRITEBYTECODE=1
+ENV PYTHONUNBUFFERED=1
 
 WORKDIR /app
 
-# Install system build dependencies
+# Install system dependencies
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
-    curl \
-    git \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Python dependencies
-COPY requirements.txt .
+# Copy and install python dependencies
+COPY requirements.txt /app/
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Copy source code and scripts
-COPY . .
+# Copy application files
+COPY app.py db.py llm_client.py /app/
 
-# Create data directory for SQLite database storage
+# Create data directory for SQLite persistence
 RUN mkdir -p /app/data
 
+# Expose healthcheck port
 EXPOSE 8080
 
-CMD ["python", "main.py"]
+# Command to run the application
+CMD ["python", "app.py"]

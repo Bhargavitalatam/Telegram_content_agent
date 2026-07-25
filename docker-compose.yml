@@ -1,21 +1,38 @@
+version: '3.8'
+
 services:
   app:
     build:
       context: .
       dockerfile: Dockerfile
+    image: telegram-content-agent:latest
     container_name: telegram_content_agent
-    restart: always
-    env_file:
-      - .env
     environment:
-      - PYTHONUNBUFFERED=1
-    volumes:
-      - ./data:/app/data
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN}
+      - GOOGLE_SHEET_NAME=${GOOGLE_SHEET_NAME}
+      - GOOGLE_SHEET_ID=${GOOGLE_SHEET_ID}
+      - GOOGLE_SHEETS_CREDENTIALS_B64=${GOOGLE_SHEETS_CREDENTIALS_B64}
+      - GOOGLE_SHEETS_CREDENTIALS_JSON=${GOOGLE_SHEETS_CREDENTIALS_JSON}
+      - LLM_PROVIDER=${LLM_PROVIDER}
+      - OLLAMA_API_URL=${OLLAMA_API_URL}
+      - OLLAMA_MODEL=${OLLAMA_MODEL}
+      - GROQ_API_KEY=${GROQ_API_KEY}
+      - GROQ_MODEL=${GROQ_MODEL}
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - GEMINI_MODEL=${GEMINI_MODEL}
+      - DATABASE_PATH=/app/data/agent_data.db
+      - PORT=8080
     ports:
       - "8080:8080"
+    volumes:
+      - agent_data:/app/data
     healthcheck:
-      test: ["CMD", "python", "/app/healthcheck.py"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health', timeout=5)"]
       interval: 10s
       timeout: 5s
       retries: 3
-      start_period: 5s
+      start_period: 10s
+    restart: unless-stopped
+
+volumes:
+  agent_data:
